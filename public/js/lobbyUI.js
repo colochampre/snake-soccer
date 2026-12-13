@@ -1,8 +1,6 @@
-const socket = io();
-
-socket.on('rooms-updated', (rooms) => {
-    updateRoomList(rooms);
-});
+// TODO(stage 3): subscribe to the public room list (`rooms-updated`) through the Lobby
+// Durable Object. Until then there is no lobby socket and the list stays empty.
+updateRoomList([]);
 
 // Detect host country for P2P room creation
 async function detectHostCountry() {

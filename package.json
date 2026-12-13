@@ -2,15 +2,13 @@
   "name": "snake-soccer",
   "version": "1.0.0",
   "description": "A game that combines the retro game Snake with Rocket League-style soccer",
-  "main": "app.js",
+  "main": "worker/src/index.ts",
   "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "node --watch app.js",
-    "start": "NODE_ENV=production node app.js",
-    "dev:worker": "wrangler dev",
+    "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit -p worker"
+    "typecheck": "tsc --noEmit -p worker",
+    "test": "vitest run"
   },
   "repository": {
     "type": "git",
@@ -23,17 +21,13 @@
     "url": "https://github.com/colochampre/snake-soccer/issues"
   },
   "homepage": "https://github.com/colochampre/snake-soccer#readme",
-  "dependencies": {
-    "cors": "2.8.6",
-    "dotenv": "17.3.1",
-    "express": "5.2.1",
-    "helmet": "8.1.0",
-    "morgan": "1.10.1",
-    "socket.io": "4.8.3"
-  },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261210.1",
     "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
+  },
+  "engines": {
+    "node": ">=22.19.0"
   }
 }

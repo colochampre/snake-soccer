@@ -6,18 +6,21 @@
 
   // The Worker serves the static client from ./public. Assets are served
   // directly unless a path matches `run_worker_first`: these paths must reach
-  // the Worker code first (room page, room creation, API).
+  // the Worker code first (room page, room creation, WebSocket, API).
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/room", "/room/*", "/api/*"]
+    "run_worker_first": ["/room", "/room/*", "/ws/*", "/api/*"]
   },
 
-  // Stage 2: add the Durable Object bindings and migrations here
-  // (Room per match lobby, a singleton Lobby for the public room list).
-  // "durable_objects": { "bindings": [] },
-  // "migrations": [],
+  // One Room Durable Object per match lobby, addressed by its room code.
+  // Stage 3 adds a singleton Lobby Durable Object for the public room list.
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "RoomDO" }]
+  },
+  // The free plan only supports SQLite-backed Durable Objects.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDO"] }],
 
   "observability": { "enabled": true }
 }

@@ -1,6 +1,8 @@
-const socket = io();
-
 const roomId = window.location.pathname.split('/')[2];
+
+// socket.id is the server-assigned playerId: it is only set after `welcome`, and
+// everything that reads it (room-joined onwards) runs after that.
+const socket = new SocketClient(`/ws/room/${roomId}`);
 
 // room.html is static: fill the room header here. The id is known from the
 // URL right away; mode and duration arrive with room-joined.
@@ -80,6 +82,29 @@ if (window.currentUser?.username) {
     askNickname();
 }
 
+// A reconnect gets a new playerId from the server, so the old membership is gone:
+// join again with the same nickname. The very first connect is handled above.
+let hasConnected = false;
+socket.on('connect', () => {
+    if (!hasConnected) {
+        hasConnected = true;
+        return;
+    }
+    if (window.currentUser?.username) joinRoom(window.currentUser.username);
+});
+
+socket.on('disconnect', () => {
+    if (hasConnected) showReconnecting();
+});
+
+// Reuses the ping label (already in the HUD); the next latency update overwrites it
+function showReconnecting() {
+    const el = document.getElementById('ping');
+    if (!el) return;
+    el.textContent = 'Reconectando…';
+    el.style.color = '#ff4136';
+}
+
 socket.on('room-joined', async (data) => {
     myPlayer = data.player;
     // Use the name normalized by the server
@@ -96,6 +121,8 @@ socket.on('room-joined', async (data) => {
 
     // Matches always run peer-to-peer in the host browser
     try {
+        // A rejoin after a reconnect replaces the previous manager
+        if (p2pManager) p2pManager.destroy();
         const { P2PManager } = await import('./webrtc/P2PManager.js');
         p2pManager = new P2PManager(socket, roomId, {
             duration: data.room.duration,
