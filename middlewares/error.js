@@ -1,15 +1,17 @@
+import path from "path";
+import { fileURLToPath } from "url";
+
+const errorPage = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "404.html");
+
 const error = {
     c404: (req, res) => {
-        res.status(404).render("error", {
-            title: "Error 404",
-            message: "La página que buscas no existe",
-        });
+        res.status(404).sendFile(errorPage);
     },
     c500: (req, res, err) => {
-        res.status(500).render("error", {
-            title: "Error 500",
-            message: err.message,
-        });
+        console.error(err);
+        // The static error page reads title and reason from the query string
+        const params = new URLSearchParams({ title: "Error 500", reason: "Error interno del servidor" });
+        res.redirect(`/404.html?${params}`);
     }
 }
 

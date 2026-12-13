@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sala</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/lipis/flag-icons@7.0.0/css/flag-icons.min.css" crossorigin="anonymous">
+    <link rel="icon" href="/img/favicon.png">
+    <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/room.css">
+</head>
+<body>
+    <div class="lobby-wrapper panel open" id="lobbyPanel">
+        <h2 class="lobby-title text-center flicker1">Sala <span id="roomIdLabel"></span></h2>
+        <div class="room-settings">
+            <p>Modo <span id="roomModeLabel"></span></p>
+            <p>Tiempo <span id="roomDurationLabel"></span></p>
+        </div>
+
+        <div class="nav-list">
+            <button class="btn btn-primary w-100 leave-btn" id="leaveRoom" type="button">
+                <i class="bi bi-door-closed"></i>
+                <span>Salir</span>
+            </button>
+            <button class="btn btn-primary w-100" id="ready" type="button">
+                <i class="bi bi-check2-square"></i>
+                <span>Listo</span>
+            </button>
+        </div>
+
+        <div class="players-list">
+            <h3 class="text-center">Jugadores</h3>
+            <button class="btn btn-primary w-100 btn-switch" id="switchTeam" type="button">
+                <i class="bi bi-arrow-left-right"></i>
+                <span>Cambiar a equipo </span>
+            </button>
+            <div id="playersContainer">
+                <p class="text-center">Esperando jugadores...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Rotation notice (only visible in portrait mode) -->
+    <div class="rotate-message">
+        <i class="bi bi-phone-landscape flicker2"></i>
+        <h2 class="flicker1">Gira tu dispositivo</h2>
+        <p>Para una mejor experiencia de juego.</p>
+    </div>
+
+    <!-- Hamburger buttons (only visible on mobile/tablet landscape) -->
+    <button class="hamburger-btn left" id="lobbyToggle" aria-label="Toggle Lobby">
+        <i class="bi bi-card-list"></i>
+    </button>
+    <button class="hamburger-btn right" id="userToggle" aria-label="Toggle User Panel">
+        <i class="bi bi-dpad"></i>
+    </button>
+    <button class="hamburger-btn bottom-right" id="fullscreenToggle" aria-label="Toggle Fullscreen">
+        <i class="bi bi-fullscreen"></i>
+    </button>
+
+    <div class="overlay" id="overlay"></div>
+
+    <div class="main-wrapper panel">
+        <div class="joystick-zone" id="joystickZone"></div>
+        <div id="scoreboard">
+            <span id="score">0 - 0</span>
+            <h1 class="main-title flicker">Snake Soccer</h1>
+            <span id="timer">0:00</span>
+            <span id="ping">0ms</span>
+        </div>
+        <div class="canvas-wrapper">
+            <canvas id="gameCanvas"></canvas>
+            <div class="countdown-overlay" id="countdownOverlay"></div>
+            <div class="game-over-overlay" id="nicknameOverlay" style="display:none">
+                <form class="game-over-content" id="nicknameForm" novalidate>
+                    <h2 class="game-over-title">Elige tu apodo</h2>
+                    <input class="form-control" id="nicknameInput" type="text" maxlength="16" autocomplete="off" placeholder="Tu apodo" aria-label="Apodo">
+                    <p class="form-text" id="nicknameError" role="alert" style="display:none"></p>
+                    <div class="game-over-actions">
+                        <button class="btn btn-primary" type="submit">
+                            <i class="bi bi-box-arrow-in-right"></i>
+                            <span>Entrar</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+            <div class="game-over-overlay" id="gameOverlay" style="display:none">
+                <div class="game-over-content">
+                    <h2 class="game-over-title" id="gameOverTitle">¡FIN!</h2>
+                    <p class="game-over-score" id="gameOverScore">0 - 0</p>
+                    <div class="game-over-stats" id="gameOverStats"></div>
+                    <div class="game-over-actions">
+                        <button class="btn leave-btn" id="gameOverLeave">
+                            <i class="bi bi-door-open"></i>
+                            <span>Salir</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="user-wrapper panel" id="userPanel">
+        <h3 class="text-center flicker2">Controles</h3>
+        <div class="game-controls">
+            <div class="control-set" id="wasdControls">
+                <span class="key key-w" id="keyW">W</span>
+                <div>
+                    <span class="key key-a" id="keyA">A</span>
+                    <span class="key key-s" id="keyS">S</span>
+                    <span class="key key-d" id="keyD">D</span>
+                </div>
+            </div>
+            <div class="control-set" id="arrowControls">
+                <i class="bi bi-caret-up-square" id="keyUp"></i>
+                <div>
+                    <i class="bi bi-caret-left-square" id="keyLeft"></i>
+                    <i class="bi bi-caret-down-square" id="keyDown"></i>
+                    <i class="bi bi-caret-right-square" id="keyRight"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer></footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
+    <script src="/js/main.js" type="module"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/nipplejs/0.10.1/nipplejs.min.js"></script>
+    <script src="/js/nickname.js"></script>
+    <script>
+        window.currentUser = { username: window.Nickname.get() };
+    </script>
+    <script src="/js/soundManager.js"></script>
+    <script src="/js/gameRenderer.js"></script>
+    <script src="/js/roomUI.js"></script>
+</body>
+</html>

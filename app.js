@@ -53,23 +53,12 @@ if (isDevelopment) {
 }
 app.use(morgan("dev"));
 
-app.set("views", path.join(__dirname, "views"));
-app.set("view engine", "pug");
-
+// Serves public/ including index.html for "/"
 app.use(express.static(path.join(__dirname, "public")));
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 
 app.use(roomRouter);
-
-app.get("/test", (req, res) => {
-    res.json({ 
-        status: "OK", 
-        message: "Servidor funcionando correctamente",
-        ip: req.ip,
-        headers: req.headers
-    });
-});
 
 // Endpoint para detectar país del usuario (para P2P)
 app.get("/api/geo", async (req, res) => {
@@ -94,10 +83,6 @@ app.get("/api/geo", async (req, res) => {
         console.error('Geo detection error:', e);
         res.json({ country_code: 'ar' });
     }
-});
-
-app.get("/", (req, res) => {
-    res.render("index", { title: "Snake Soccer" });
 });
 
 app.use(error.c404);

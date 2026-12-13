@@ -2,9 +2,16 @@ const socket = io();
 
 const roomId = window.location.pathname.split('/')[2];
 
+// room.html is static: fill the room header here. The id is known from the
+// URL right away; mode and duration arrive with room-joined.
+const roomIdEl = document.getElementById('roomIdLabel');
+const roomModeEl = document.getElementById('roomModeLabel');
+const roomDurationEl = document.getElementById('roomDurationLabel');
+if (roomIdEl) roomIdEl.textContent = roomId;
+document.title = `Sala ${roomId}`;
+
 // P2P State
 let p2pManager = null;
-let useP2P = false;
 let pingEl = null;
 const playersContainer = document.getElementById('playersContainer');
 const leaveRoomBtn = document.getElementById('leaveRoom');
@@ -79,47 +86,45 @@ socket.on('room-joined', async (data) => {
     window.currentUser = { username: data.player.username };
     roomMode = data.room.mode;
     allPlayers = data.players;
-    useP2P = data.room.useP2P || false;
+    if (roomModeEl) roomModeEl.textContent = data.room.mode;
+    if (roomDurationEl) roomDurationEl.textContent = `${data.room.duration / 60}m`;
     if (data.room.teamNames) teamNames = data.room.teamNames;
     const texturePath = BALL_TEXTURE_MAP[data.room.ball] || '/img/ball-base-1.png';
     updateBallTexture(texturePath);
     setupLobbyUI();
     renderLobby(data.players, data.canStart);
 
-    // Initialize P2P if enabled
-    if (useP2P) {
-        try {
-            const { P2PManager } = await import('./webrtc/P2PManager.js');
-            p2pManager = new P2PManager(socket, roomId, {
-                duration: data.room.duration,
-                mode: data.room.mode,
-                teamNames: data.room.teamNames
-            });
-            p2pManager.initialize(data.players, socket.id);
-            setupP2PCallbacks();
+    // Matches always run peer-to-peer in the host browser
+    try {
+        const { P2PManager } = await import('./webrtc/P2PManager.js');
+        p2pManager = new P2PManager(socket, roomId, {
+            duration: data.room.duration,
+            mode: data.room.mode,
+            teamNames: data.room.teamNames
+        });
+        p2pManager.initialize(data.players, socket.id);
+        setupP2PCallbacks();
 
-            // If there's an active P2P game, join it immediately
-            if (data.p2pGameActive && data.hostId && data.hostId !== socket.id) {
-                p2pManager.lobbyPlayers = data.players;
-                p2pManager.hostId = data.hostId;
-                
-                // Mark game as active and initialize UI
-                isGameActive = true;
-                const lobbyPanel = document.getElementById('lobbyPanel');
-                if (lobbyPanel) lobbyPanel.classList.remove('open');
-                const overlay = document.getElementById('overlay');
-                if (overlay) overlay.classList.remove('active');
-                initJoystick();
-                updateReadyButton();
-                if (window.gameRenderer) window.gameRenderer.startRenderLoop();
-                
-                // Start as client
-                p2pManager._startAsClient();
-            }
-        } catch (e) {
-            console.error('[P2P] Failed to initialize:', e);
-            useP2P = false;
+        // If there's an active P2P game, join it immediately
+        if (data.p2pGameActive && data.hostId && data.hostId !== socket.id) {
+            p2pManager.lobbyPlayers = data.players;
+            p2pManager.hostId = data.hostId;
+
+            // Mark game as active and initialize UI
+            isGameActive = true;
+            const lobbyPanel = document.getElementById('lobbyPanel');
+            if (lobbyPanel) lobbyPanel.classList.remove('open');
+            const overlay = document.getElementById('overlay');
+            if (overlay) overlay.classList.remove('active');
+            initJoystick();
+            updateReadyButton();
+            if (window.gameRenderer) window.gameRenderer.startRenderLoop();
+
+            // Start as client
+            p2pManager._startAsClient();
         }
+    } catch (e) {
+        console.error('[P2P] Failed to initialize:', e);
     }
 });
 
@@ -209,180 +214,13 @@ const countdownEl = document.getElementById('countdownOverlay');
 let isGameActive = false;
 let countdownHideTimer = null;
 
-socket.on('game-starting', (data) => {
-    isGameActive = true;
-    if (canvas && data) {
-        canvas.width = data.canvasWidth;
-        canvas.height = data.canvasHeight;
-    }
-    const lobbyPanel = document.getElementById('lobbyPanel');
-    if (lobbyPanel) lobbyPanel.classList.remove('open');
-    const overlay = document.getElementById('overlay');
-    if (overlay) overlay.classList.remove('active');
-    initJoystick();
-    updateReadyButton();
-    // Start interpolated render loop
-    if (window.gameRenderer) window.gameRenderer.startRenderLoop();
-});
-
 const timerEl = document.getElementById('timer');
 
-socket.on('game-update', (state) => {
-    if (!ctx) return;
-    if (canvas.width !== state.canvasWidth) canvas.width = state.canvasWidth;
-    if (canvas.height !== state.canvasHeight) canvas.height = state.canvasHeight;
-
-    // Use interpolation system instead of direct render
-    if (window.gameRenderer) {
-        window.gameRenderer.updateGameState(state);
-        window.gameRenderer.updateScoreboard(state);
-    } else {
-        renderGame(state);
-        updateScoreboard(state);
-    }
-
-    if (timerEl) {
-        if (state.timeLeft <= 10 && !state.isGameOver) {
-            timerEl.classList.add('timer-danger');
-        } else {
-            timerEl.classList.remove('timer-danger');
-        }
-    }
-});
-
-socket.on('kickoff-countdown', ({ count }) => {
-    if (!countdownEl) return;
-    countdownEl.textContent = count > 0 ? count : 'GO!';
-    countdownEl.style.display = 'block';
-    clearTimeout(countdownHideTimer);
-    if (count === 0) {
-        countdownHideTimer = setTimeout(() => { countdownEl.style.display = 'none'; }, 700);
-    }
-});
-
-socket.on('sound-events', (events) => {
-    if (!window.SoundManager) return;
-    for (const event of events) {
-        switch (event.type) {
-            case 'ballKick':
-                window.SoundManager.playBallKick(event.isBoost); break;
-            case 'hitPost':
-                window.SoundManager.playHitPost(event.isHardHit); break;
-            case 'netHit':
-                window.SoundManager.playNetHit(); break;
-            case 'countdown':
-                window.SoundManager.playCountdown(event.isDramatic); break;
-            case 'whistle':
-                window.SoundManager.playWhistle(); break;
-            case 'beep':
-                window.SoundManager.playBeep(); break;
-            case 'crowd':
-                window.SoundManager.playCrowd(); break;
-            case 'countdownControl':
-                if (event.action === 'pause') {
-                    window.SoundManager.pauseCountdown();
-                } else if (event.action === 'resume') {
-                    window.SoundManager.resumeCountdown();
-                }
-                break;
-        }
-    }
-});
-
-socket.on('game-over', (data) => {
-    isGameActive = false;
-    destroyJoystick();
-    // Stop interpolated render loop
-    if (window.gameRenderer) window.gameRenderer.stopRenderLoop();
-    if (timerEl) timerEl.classList.remove('timer-danger');
-
-    const overlay = document.getElementById('gameOverlay');
-    const titleEl = document.getElementById('gameOverTitle');
-    const scoreEl = document.getElementById('gameOverScore');
-    const statsEl = document.getElementById('gameOverStats');
-    if (!overlay) return;
-
-    const tNames = data.teamNames || teamNames;
-    if (titleEl) {
-        if (data.winner === 'draw') {
-            titleEl.textContent = '¡EMPATE!';
-        } else {
-            const name = tNames[data.winner] || (data.winner === 'team1' ? 'Equipo A' : 'Equipo B');
-            titleEl.textContent = `¡GANA ${name.toUpperCase()}!`;
-        }
-    }
-    if (scoreEl) {
-        const t1 = tNames.team1 || 'Equipo A';
-        const t2 = tNames.team2 || 'Equipo B';
-        scoreEl.textContent = `${t1}  ${data.score.team1} — ${data.score.team2}  ${t2}`;
-    }
-
-    if (statsEl && data.playerMatchStats) {
-        const stats = Object.values(data.playerMatchStats)
-            .sort((a, b) => (b.goals - a.goals) || (b.assists - a.assists));
-        statsEl.innerHTML = `
-            <table class="stats-table">
-                <thead>
-                    <tr>
-                        <th>Jugador</th>
-                        <th title="Goles"><span class="stat-icon stat-icon-goal"> Goles</span></th>
-                        <th title="Asistencias"><span class="stat-icon stat-icon-assist"> Asistencias</span></th>
-                        <th title="Toques"><span class="stat-icon stat-icon-crosshair"> Toques</span></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${stats.map(s => `
-                        <tr>
-                            <td>${escapeHtml(s.username)}</td>
-                            <td class="stat-value">${s.goals}</td>
-                            <td class="stat-value">${s.assists}</td>
-                            <td class="stat-value">${s.touches}</td>
-                        </tr>
-                    `).join('')}
-                </tbody>
-            </table>
-        `;
-    }
-
-    overlay.style.display = 'flex';
-});
-
-socket.on('lobby-restored', (data) => {
-    isGameActive = false;
-    destroyJoystick();
-    // Stop interpolated render loop
-    if (window.gameRenderer) window.gameRenderer.stopRenderLoop();
-    // Clean up P2P game
-    if (p2pManager && p2pManager.game) {
-        p2pManager.destroy();
-    }
-    allPlayers = data.players;
-    const me = data.players.find(p => p.id === myPlayer?.id);
-    if (me) myPlayer = me;
-    if (data.teamNames) teamNames = data.teamNames;
-
-    const overlay = document.getElementById('gameOverlay');
-    if (overlay) overlay.style.display = 'none';
-    if (timerEl) { timerEl.textContent = '0:00'; timerEl.classList.remove('timer-danger'); }
-    const scoreDisplay = document.getElementById('score');
-    if (scoreDisplay) scoreDisplay.textContent = '0 - 0';
-
-    const lobbyPanel = document.getElementById('lobbyPanel');
-    if (lobbyPanel) lobbyPanel.classList.add('open');
-    renderLobby(data.players, data.canStart);
-});
-
 const gameOverLeaveBtn = document.getElementById('gameOverLeave');
-const gameOverRestartBtn = document.getElementById('gameOverRestart');
 if (gameOverLeaveBtn) {
     gameOverLeaveBtn.addEventListener('click', () => {
         socket.emit('leave-room', roomId);
         window.location.href = '/';
-    });
-}
-if (gameOverRestartBtn) {
-    gameOverRestartBtn.addEventListener('click', () => {
-        socket.emit('restart-game', { roomId });
     });
 }
 
@@ -624,11 +462,7 @@ function initJoystick() {
     DIRS.forEach(dir => {
         joystickManager.on(`dir:${dir}`, () => {
             if (!isGameActive) return;
-            if (useP2P && p2pManager) {
-                p2pManager.handleInput(dir);
-            } else {
-                socket.emit('player-move', { roomId, direction: dir });
-            }
+            if (p2pManager) p2pManager.handleInput(dir);
         });
     });
 }
@@ -654,11 +488,7 @@ document.addEventListener('keydown', (e) => {
     const dir = DIR_MAP[e.key.toLowerCase()];
     if (dir) {
         e.preventDefault();
-        if (useP2P && p2pManager) {
-            p2pManager.handleInput(dir);
-        } else {
-            socket.emit('player-move', { roomId, direction: dir });
-        }
+        if (p2pManager) p2pManager.handleInput(dir);
     }
 });
 
@@ -667,11 +497,7 @@ for (const [id, dir] of Object.entries(mobileDirBtns)) {
     const btn = document.getElementById(id);
     if (btn) btn.addEventListener('click', () => {
         if (!isGameActive) return;
-        if (useP2P && p2pManager) {
-            p2pManager.handleInput(dir);
-        } else {
-            socket.emit('player-move', { roomId, direction: dir });
-        }
+        if (p2pManager) p2pManager.handleInput(dir);
     });
 }
 

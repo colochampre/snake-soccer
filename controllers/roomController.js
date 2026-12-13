@@ -1,4 +1,9 @@
 import crypto from "crypto";
+import path from "path";
+import { fileURLToPath } from "url";
+import error from "../middlewares/error.js";
+
+const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
 const rooms = new Map();
 let io = null;
@@ -48,15 +53,13 @@ const roomController = {
                 hostCountry: /^[a-z]{2}$/i.test(hostCountry) ? hostCountry.toLowerCase() : null,
                 createdAt: Date.now(),
                 players: [],
-                teamNames: { team1: 'Equipo A', team2: 'Equipo B' },
-                gameState: null,
-                useP2P: true
+                teamNames: { team1: 'Equipo A', team2: 'Equipo B' }
             };
             rooms.set(roomId, roomData);
             broadcastRoomList();
             res.redirect(`/room/${roomId}`);
-        } catch (error) {
-            error.c500(req, res, error);
+        } catch (err) {
+            error.c500(req, res, err);
         }
     },
 
@@ -65,31 +68,25 @@ const roomController = {
             const { id } = req.params;
 
             if (!rooms.has(id)) {
-                const reason = req.query.reason;
-                return res.status(404).render('error', {
-                    title: 'Sala no encontrada',
-                    message: reason || 'La sala que buscas no existe o ha expirado.',
-                    error: { status: 404 }
-                });
+                // 404.html shows the "room not found" text on /room/* and an
+                // optional ?reason= (e.g. the host closed the room)
+                return res.status(404).sendFile(path.join(publicDir, "404.html"));
             }
             const room = rooms.get(id);
-            
+
             const maxPlayers = getMaxPlayers(room.mode);
 
             if (maxPlayers !== null && room.players.length >= maxPlayers) {
-                return res.status(403).render('error', {
+                const params = new URLSearchParams({
                     title: 'Sala llena',
-                    message: 'Esta sala ya alcanzó su capacidad máxima de jugadores.',
-                    error: { status: 403 }
+                    reason: 'Esta sala ya alcanzó su capacidad máxima de jugadores.'
                 });
+                return res.redirect(`/404.html?${params}`);
             }
-            
-            res.render('room', {
-                title: `Sala ${id}`,
-                room: room
-            });
-        } catch (error) {
-            error.c500(req, res, error);
+
+            res.sendFile(path.join(publicDir, "room.html"));
+        } catch (err) {
+            error.c500(req, res, err);
         }
     },
 
@@ -113,14 +110,6 @@ const roomController = {
         const room = rooms.get(roomId);
         if (room && room.teamNames) {
             room.teamNames[team] = name;
-            rooms.set(roomId, room);
-        }
-    },
-
-    updateRoomGameState: (roomId, gameState) => {
-        const room = rooms.get(roomId);
-        if (room) {
-            room.gameState = gameState;
             rooms.set(roomId, room);
         }
     },

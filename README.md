@@ -15,7 +15,7 @@ Un juego multijugador que combina la mecánica clásica de Snake con el fútbol.
 ## Tecnologías utilizadas
 - Frontend: HTML, CSS, JavaScript
 - Backend: Node.js, Express
-- Motor de plantillas: Pug
+- Vistas: HTML estático
 - Comunicación en tiempo real: Socket.io
 
 ## Instalación
