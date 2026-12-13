@@ -3,6 +3,9 @@ import crypto from "crypto";
 const rooms = new Map();
 let io = null;
 
+const ALLOWED_MODES = ['1vs1', '2vs2', '3vs3', 'practica'];
+const ALLOWED_DURATIONS = [120, 300, 600];
+
 function generateRoomId() {
     return crypto.randomBytes(3).toString('hex');
 }
@@ -34,13 +37,15 @@ const roomController = {
         try {
             const { private: isPrivate, duration, mode, ball, hostCountry } = req.body;
             const roomId = generateRoomId();
+            // Anyone can create rooms now and these values reach every lobby,
+            // so only accept known values
             const roomData = {
                 id: roomId,
                 private: isPrivate === 'on',
-                duration: parseInt(duration) || 120,
-                mode: mode || '1vs1',
-                ball: ball || 'texture-1',
-                hostCountry: hostCountry || null,
+                duration: ALLOWED_DURATIONS.includes(parseInt(duration)) ? parseInt(duration) : 120,
+                mode: ALLOWED_MODES.includes(mode) ? mode : '1vs1',
+                ball: /^texture-\d{1,2}$/.test(ball) ? ball : 'texture-1',
+                hostCountry: /^[a-z]{2}$/i.test(hostCountry) ? hostCountry.toLowerCase() : null,
                 createdAt: Date.now(),
                 players: [],
                 teamNames: { team1: 'Equipo A', team2: 'Equipo B' },
@@ -70,9 +75,8 @@ const roomController = {
             const room = rooms.get(id);
             
             const maxPlayers = getMaxPlayers(room.mode);
-            const existingPlayer = room.players.find(p => p.username === req.user.username);
-            
-            if (maxPlayers !== null && room.players.length >= maxPlayers && !existingPlayer) {
+
+            if (maxPlayers !== null && room.players.length >= maxPlayers) {
                 return res.status(403).render('error', {
                     title: 'Sala llena',
                     message: 'Esta sala ya alcanzó su capacidad máxima de jugadores.',
@@ -82,7 +86,6 @@ const roomController = {
             
             res.render('room', {
                 title: `Sala ${id}`,
-                user: req.user,
                 room: room
             });
         } catch (error) {

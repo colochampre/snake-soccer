@@ -1,4 +1,3 @@
-import playerStatsModel, { getXpToNextLevel, getCurrentLevelXp } from '../models/playerStatsModel.js';
 
 // Ball Constants
 const BALL_SIZE = 15;
@@ -740,48 +739,6 @@ function handleDirectionChange(gameState, playerId, direction) {
     player.direction = newDir;
 }
 
-async function createGameState(players, room) {
-    const playerStatsPromises = Object.values(players).map(async player => {
-        const stats = await playerStatsModel.getByUsername(player.username);
-        return { username: player.username, stats };
-    });
-    const playerStatsResults = await Promise.all(playerStatsPromises);
-
-    const gameState = {
-        room: room,
-        players: {},
-        ball: room.ball,
-        score: room.score,
-        gameTime: room.gameTime
-    };
-
-    playerStatsResults.forEach(({ username, stats }) => {
-        const player = Object.values(players).find(p => p.username === username);
-        if (player) {
-            const level = stats?.level || 1;
-            const xp = stats?.xp || 0;
-            gameState.players[player.id] = {
-                ...player,
-                stats: {
-                    level,
-                    xp,
-                    goals: stats?.goals || 0,
-                    assists: stats?.assists || 0,
-                    matches: stats?.matches || 0,
-                    wins: stats?.wins || 0,
-                    losses: stats?.losses || 0,
-                    draws: stats?.draws || 0,
-                    xpToNextLevel: getXpToNextLevel(level),
-                    currentLevelXp: getCurrentLevelXp(xp),
-                    winrate: stats?.matches > 0 ? Math.round((stats.wins / stats.matches) * 100 * 10) / 10 : 0
-                }
-            };
-        }
-    });
-
-    return gameState;
-}
-
 function resumeAfterKickoff(gameState) {
     gameState.kickOff = false;
     gameState.isPausedForGoal = false;
@@ -797,6 +754,5 @@ export {
     endGame,
     handleDirectionChange,
     resumeAfterKickoff,
-    resetBall,
-    createGameState
+    resetBall
 };

@@ -30,8 +30,7 @@ export class ClientGame {
         // Request connection to host via server
         this.socket.emit('rtc-request-connection', {
             roomId: this.roomId,
-            hostId: this.hostId,
-            username: window.currentUser?.username || 'Jugador'
+            hostId: this.hostId
         });
     }
 

@@ -8,15 +8,14 @@ Un juego multijugador que combina la mecánica clásica de Snake con el fútbol.
 - Para web y mobile
 - Modos de juego 1v1 2v2 y 3v3
 - Chat rápido
-- Estadísticas y Ranking de jugadores
+- Sin registro: entrás con un apodo y jugás, no se guarda nada
+- Resumen y ganador al finalizar cada partida
 - Personalización de serpiente y pelota
 
 ## Tecnologías utilizadas
 - Frontend: HTML, CSS, JavaScript
 - Backend: Node.js, Express
 - Motor de plantillas: Pug
-- Base de datos: MySQL
-- Autenticación: JWT, bcrypt
 - Comunicación en tiempo real: Socket.io
 
 ## Instalación
@@ -29,13 +28,13 @@ cd snake-soccer
 # Instalar dependencias
 npm install
 
-# Crear archivo .env para configuración local
+# (Opcional) Crear archivo .env para configuración local
 cp .env.example .env
 ```
 
 ## Configuración
 
-Edita el archivo `.env` con tus configuraciones:
+El juego no necesita base de datos. Opcionalmente, edita el archivo `.env` con tus configuraciones:
 
 ```env
 NODE_ENV=development

@@ -55,6 +55,15 @@ block main
         div.canvas-wrapper
             canvas#gameCanvas
             div#countdownOverlay.countdown-overlay
+            div#nicknameOverlay.game-over-overlay(style="display:none")
+                form.game-over-content#nicknameForm(novalidate)
+                    h2.game-over-title Elige tu apodo
+                    input.form-control#nicknameInput(type="text" maxlength="16" autocomplete="off" placeholder="Tu apodo" aria-label="Apodo")
+                    p.form-text#nicknameError(role="alert" style="display:none")
+                    div.game-over-actions
+                        button.btn.btn-primary(type="submit")
+                            i.bi.bi-box-arrow-in-right
+                            span Entrar
             div#gameOverlay.game-over-overlay(style="display:none")
                 div.game-over-content
                     h2.game-over-title#gameOverTitle ¡FIN!
@@ -89,11 +98,9 @@ block user-panel
 block scripts
     script(src="/socket.io/socket.io.js")
     script(src="https://cdnjs.cloudflare.com/ajax/libs/nipplejs/0.10.1/nipplejs.min.js")
+    script(src="/js/nickname.js")
     script.
-        window.currentUser = {
-            username: '#{user.username}',
-            id: '#{user.id}'
-        };
+        window.currentUser = { username: window.Nickname.get() };
     script(src="/js/soundManager.js")
     script(src="/js/gameRenderer.js")
     script(src="/js/roomUI.js")

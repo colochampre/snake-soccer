@@ -16,11 +16,67 @@ let roomMode = null;
 let allPlayers = [];
 let teamNames = { team1: 'Equipo A', team2: 'Equipo B' };
 
-const username = window.currentUser?.username || 'Jugador';
-socket.emit('join-room', { roomId, username });
+const nicknameOverlay = document.getElementById('nicknameOverlay');
+const nicknameForm = document.getElementById('nicknameForm');
+const nicknameInput = document.getElementById('nicknameInput');
+const nicknameError = document.getElementById('nicknameError');
+
+// Player and team names come from other clients: escape before any innerHTML
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function showNicknameError(message) {
+    if (!nicknameError) return;
+    nicknameError.textContent = message;
+    nicknameError.classList.add('text-danger');
+    nicknameError.style.display = message ? '' : 'none';
+}
+
+// Shows the inline nickname form (no nickname saved, or the server rejected it)
+function askNickname(message = '') {
+    if (!nicknameOverlay || !nicknameInput) return;
+    nicknameInput.value = window.currentUser?.username || '';
+    showNicknameError(message);
+    nicknameOverlay.style.display = 'flex';
+    nicknameInput.focus();
+}
+
+function joinRoom(username) {
+    window.currentUser = { username };
+    socket.emit('join-room', { roomId, username });
+}
+
+if (nicknameForm) {
+    nicknameForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!window.Nickname.isValid(nicknameInput.value)) {
+            showNicknameError(window.Nickname.RULES_MESSAGE);
+            return;
+        }
+        const nickname = window.Nickname.set(nicknameInput.value);
+        showNicknameError('');
+        nicknameOverlay.style.display = 'none';
+        joinRoom(nickname);
+    });
+    nicknameInput.addEventListener('input', () => showNicknameError(''));
+}
+
+if (window.currentUser?.username) {
+    joinRoom(window.currentUser.username);
+} else {
+    askNickname();
+}
 
 socket.on('room-joined', async (data) => {
     myPlayer = data.player;
+    // Use the name normalized by the server
+    window.currentUser = { username: data.player.username };
     roomMode = data.room.mode;
     allPlayers = data.players;
     useP2P = data.room.useP2P || false;
@@ -277,7 +333,7 @@ socket.on('game-over', (data) => {
                 <tbody>
                     ${stats.map(s => `
                         <tr>
-                            <td>${s.username}</td>
+                            <td>${escapeHtml(s.username)}</td>
                             <td class="stat-value">${s.goals}</td>
                             <td class="stat-value">${s.assists}</td>
                             <td class="stat-value">${s.touches}</td>
@@ -332,6 +388,10 @@ if (gameOverRestartBtn) {
 
 socket.on('error', (error) => {
     console.error('Socket error:', error);
+    if (error.code === 'invalid-nickname' || error.code === 'nickname-taken') {
+        askNickname(error.message);
+        return;
+    }
     if (error.redirect) window.location.href = '/';
 });
 
@@ -361,7 +421,7 @@ function getMinPerTeam(mode) {
 function teamNameHTML(team, players) {
     const leader = players.filter(p => p.team === team)[0];
     const isLeader = leader?.id === myPlayer?.id;
-    const name = teamNames[team];
+    const name = escapeHtml(teamNames[team]);
     if (isLeader) {
         return `<input class="team-name-input" data-team="${team}" value="${name}" maxlength="20">`;
     }
@@ -434,7 +494,7 @@ function playerCardHTML(player) {
     return `
         <div class="player-card ${isMe ? 'my-card' : ''} ${effectiveReady && !isSpectator ? 'card-ready' : ''} ${isSpectator ? 'card-spectator' : ''}" data-pid="${player.id}">
             ${snakeOrBadge}
-            <span class="player-name">${player.username}</span>
+            <span class="player-name">${escapeHtml(player.username)}</span>
             ${statusIcon}
         </div>
     `;
@@ -774,7 +834,7 @@ function setupP2PCallbacks() {
                     <tbody>
                         ${stats.map(s => `
                             <tr>
-                                <td>${s.username}</td>
+                                <td>${escapeHtml(s.username)}</td>
                                 <td class="stat-value">${s.goals}</td>
                                 <td class="stat-value">${s.assists}</td>
                                 <td class="stat-value">${s.touches}</td>

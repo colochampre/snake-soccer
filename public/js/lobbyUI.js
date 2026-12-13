@@ -21,48 +21,44 @@ async function detectHostCountry() {
 }
 detectHostCountry();
 
-// Fetch and display user stats
-async function loadUserStats() {
-    try {
-        const response = await fetch('/api/user/stats');
-        if (!response.ok) {
-            console.error('Failed to load user stats:', response.status);
-            return;
-        }
-        
-        const stats = await response.json();
-        // console.log('User stats loaded:', stats);
-        
-        // Update stats display
-        const statLevel = document.getElementById('statLevel');
-        const statGoals = document.getElementById('statGoals');
-        const statAssists = document.getElementById('statAssists');
-        const statMatches = document.getElementById('statMatches');
-        const statWinrate = document.getElementById('statWinrate');
-        const statXp = document.getElementById('statXp');
-        const xpBarFill = document.getElementById('xpBarFill');
-        
-        if (statLevel) statLevel.textContent = `Lvl ${stats.level}`;
-        if (statGoals) statGoals.innerHTML = `Goles: <span class="stat-value">${stats.goals}</span>`;
-        if (statAssists) statAssists.innerHTML = `Asistencias: <span class="stat-value">${stats.assists}</span>`;
-        if (statMatches) statMatches.innerHTML = `Partidas: <span class="stat-value">${stats.matches}</span>`;
-        if (statWinrate) statWinrate.innerHTML = `Winrate: <span class="stat-value">${stats.winrate}%</span>`;
-        if (statXp) statXp.innerHTML = `${stats.currentLevelXp}/${stats.xpToNextLevel} XP`;
-        
-        // Update XP bar
-        if (xpBarFill) {
-            const xpPercent = Math.min((stats.currentLevelXp / stats.xpToNextLevel) * 100, 100);
-            xpBarFill.style.width = `${xpPercent}%`;
-        }
-    } catch (error) {
-        console.error('Error loading user stats:', error);
+// Nickname: persisted in localStorage, required to create or join a room
+const nicknameInput = document.getElementById('nicknameInput');
+const nicknameError = document.getElementById('nicknameError');
+
+function showNicknameError(message) {
+    if (!nicknameError) return;
+    nicknameError.textContent = message;
+    nicknameError.classList.add('text-danger');
+    nicknameError.style.display = message ? '' : 'none';
+}
+
+// Saves the nickname and returns true when it is valid
+function commitNickname() {
+    if (!nicknameInput) return false;
+    if (!window.Nickname.isValid(nicknameInput.value)) {
+        showNicknameError(window.Nickname.RULES_MESSAGE);
+        nicknameInput.focus();
+        return false;
     }
+    nicknameInput.value = window.Nickname.set(nicknameInput.value);
+    showNicknameError('');
+    return true;
+}
+
+if (nicknameInput) {
+    nicknameInput.value = window.Nickname.get();
+    nicknameInput.addEventListener('input', () => showNicknameError(''));
+}
+
+const createRoomForm = document.getElementById('createRoomForm');
+if (createRoomForm) {
+    createRoomForm.addEventListener('submit', (e) => {
+        if (!commitNickname()) e.preventDefault();
+    });
 }
 
 // Ball selector functionality
 document.addEventListener('DOMContentLoaded', () => {
-    // Load user stats on page load
-    loadUserStats();
     const ballSelector = document.querySelector('.ball-selector');
     const ballDisplay = document.querySelector('.ball-selector-display');
     const ballDropdown = document.querySelector('.ball-selector-dropdown');
@@ -130,7 +126,9 @@ function createRoomCard(room) {
     if (isFull) {
         card.classList.add('room-full');
     } else {
-        card.onclick = () => window.location.href = `/room/${room.id}`;
+        card.onclick = () => {
+            if (commitNickname()) window.location.href = `/room/${room.id}`;
+        };
     }
     
     const header = document.createElement('div');

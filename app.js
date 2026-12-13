@@ -5,16 +5,11 @@ import { fileURLToPath } from "url";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
-import cookieParser from "cookie-parser";
 import { createServer } from "http";
 import { Server as WebSocketServer } from "socket.io";
 import error from "./middlewares/error.js";
-import auth from "./middlewares/auth.js";
-import authRouter from "./routes/authRouter.js";
-import taskRouter from "./routes/taskRouter.js";
 import roomRouter from "./routes/roomRouter.js";
 import roomController from "./controllers/roomController.js";
-import rankingRouter from "./routes/rankingRouter.js";
 import { setupRoomSocket } from "./server/roomSocket.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -57,7 +52,6 @@ if (isDevelopment) {
     }));
 }
 app.use(morgan("dev"));
-app.use(cookieParser());
 
 app.set("views", path.join(__dirname, "views"));
 app.set("view engine", "pug");
@@ -66,9 +60,7 @@ app.use(express.static(path.join(__dirname, "public")));
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 
-app.use(authRouter);
 app.use(roomRouter);
-app.use(rankingRouter);
 
 app.get("/test", (req, res) => {
     res.json({ 
@@ -104,11 +96,10 @@ app.get("/api/geo", async (req, res) => {
     }
 });
 
-app.get("/", auth.requireAuth, (req, res) => {
-    res.render("index", { title: "Snake Soccer", user: req.user });
+app.get("/", (req, res) => {
+    res.render("index", { title: "Snake Soccer" });
 });
 
-app.use(auth.requireAdmin, taskRouter);
 app.use(error.c404);
 
 setupRoomSocket(io);

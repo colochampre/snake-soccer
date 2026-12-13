@@ -1,6 +1,4 @@
 import roomController from "../controllers/roomController.js";
-import playerStatsModel from "../models/playerStatsModel.js";
-import userModel from "../models/userModel.js";
 import {
     createInitialState,
     addPlayer,
@@ -14,56 +12,15 @@ import {
 
 const roomIntervals = new Map();
 
-// XP rewards configuration
-const XP_REWARDS = {
-    WIN: 100,
-    DRAW: 50,
-    LOSS: 25,
-    GOAL: 20,
-    ASSIST: 10
-};
+const NICKNAME_RULES_MESSAGE = 'El apodo debe tener entre 2 y 16 caracteres: letras, números, espacios, _ o -.';
 
-async function saveMatchStats(finalState, room) {
-    try {
-        const { playerMatchStats, winner, teams } = finalState;
-        
-        for (const [playerId, matchStats] of Object.entries(playerMatchStats)) {
-            const { username, goals, assists } = matchStats;
-            
-            // Get user from database
-            const user = await userModel.findByUsername(username);
-            if (!user) continue;
-            
-            // Determine win/loss/draw for this player
-            const playerTeam = teams.team1.includes(playerId) ? 'team1' : 'team2';
-            const isWin = winner === playerTeam;
-            const isDraw = winner === 'draw';
-            const isLoss = !isWin && !isDraw;
-            
-            // Calculate XP gained
-            let xpGained = 0;
-            if (isWin) xpGained += XP_REWARDS.WIN;
-            else if (isDraw) xpGained += XP_REWARDS.DRAW;
-            else xpGained += XP_REWARDS.LOSS;
-            
-            xpGained += goals * XP_REWARDS.GOAL;
-            xpGained += assists * XP_REWARDS.ASSIST;
-            
-            // Update stats in database
-            await playerStatsModel.updateStats(user.id, {
-                goals,
-                assists,
-                isWin,
-                isLoss,
-                isDraw,
-                xpGained
-            });
-            
-            console.log(`Stats saved for ${username}: goals=${goals}, assists=${assists}, xp=${xpGained}`);
-        }
-    } catch (error) {
-        console.error('Error saving match stats:', error);
-    }
+// Returns the cleaned nickname, or null when it is not valid
+function normalizeNickname(raw) {
+    if (typeof raw !== 'string') return null;
+    const nickname = raw.replace(/\s+/g, ' ').trim();
+    if (nickname.length < 2 || nickname.length > 16) return null;
+    if (!/^[\p{L}\p{N} _-]+$/u.test(nickname)) return null;
+    return nickname;
 }
 
 function serializeGameState(state) {
@@ -133,7 +90,7 @@ function launchGame(roomId, room, io) {
         }
     };
 
-    const onEnd = async (finalState) => {
+    const onEnd = (finalState) => {
         io.to(roomId).emit('game-over', {
             score: finalState.score,
             winner: finalState.winner,
@@ -145,11 +102,6 @@ function launchGame(roomId, room, io) {
             clearInterval(ri.game);
             clearInterval(ri.timer);
             roomIntervals.delete(roomId);
-        }
-
-        // Save stats to database (skip practice mode)
-        if (room.mode !== 'practica') {
-            await saveMatchStats(finalState, room);
         }
     };
 
@@ -279,7 +231,7 @@ export function setupRoomSocket(io) {
 
         socket.emit('rooms-updated', roomController.getAllRooms());
 
-        socket.on('join-room', ({ roomId, username }) => {
+        socket.on('join-room', ({ roomId, username: rawUsername } = {}) => {
             const room = roomController.getRoomData(roomId);
 
             if (!room) {
@@ -287,10 +239,36 @@ export function setupRoomSocket(io) {
                 return;
             }
 
+            const nickname = normalizeNickname(rawUsername);
+            if (!nickname) {
+                socket.emit('error', { code: 'invalid-nickname', message: NICKNAME_RULES_MESSAGE });
+                return;
+            }
+            const username = nickname;
+
             let preservedTeam = undefined;
             let preservedRole = undefined;
             let oldPlayerId = undefined;
-            const existingIndex = room.players.findIndex(p => p.username === username);
+            const takenKey = username.toLowerCase();
+
+            // One entry per socket: a second join-room from the same socket with
+            // another name must not leave a duplicate player behind
+            const sameSocketIndex = room.players.findIndex(
+                p => p.id === socket.id && p.username.toLowerCase() !== takenKey
+            );
+            if (sameSocketIndex !== -1) {
+                room.players.splice(sameSocketIndex, 1);
+                if (room.gameState) removePlayer(room.gameState, socket.id);
+            }
+            const existingIndex = room.players.findIndex(p => p.username.toLowerCase() === takenKey);
+            // A name is only reusable by the same socket or by a stale entry
+            // whose socket is gone (page refresh before the disconnect event)
+            if (existingIndex !== -1
+                && room.players[existingIndex].id !== socket.id
+                && io.sockets.sockets.has(room.players[existingIndex].id)) {
+                socket.emit('error', { code: 'nickname-taken', message: 'Ese apodo ya está en uso en esta sala. Elige otro.' });
+                return;
+            }
             if (existingIndex !== -1) {
                 preservedTeam = room.players[existingIndex].team;
                 preservedRole = room.players[existingIndex].role;
@@ -616,11 +594,19 @@ export function setupRoomSocket(io) {
         // === WebRTC Signaling for P2P ===
         
         // Client requests P2P connection to host
-        socket.on('rtc-request-connection', ({ roomId, hostId, username }) => {
-            console.log(`[WebRTC] ${username} requesting P2P connection to host ${hostId}`);
+        socket.on('rtc-request-connection', ({ roomId, hostId } = {}) => {
+            // Never trust a client-sent name here: use the one validated in join-room,
+            // and only relay between two members of the same room
+            const room = roomController.getRoomData(roomId);
+            if (!room) return;
+            const requester = room.players.find(p => p.id === socket.id);
+            const host = room.players.find(p => p.id === hostId);
+            if (!requester || !host) return;
+
+            console.log(`[WebRTC] ${requester.username} requesting P2P connection to host ${hostId}`);
             io.to(hostId).emit('rtc-request-connection', {
                 peerId: socket.id,
-                username
+                username: requester.username
             });
         });
 
@@ -648,27 +634,14 @@ export function setupRoomSocket(io) {
             });
         });
 
-        // P2P game over - save stats via server
-        socket.on('p2p-game-over', async ({ roomId, finalState }) => {
+        // P2P game over: the host already showed the summary to every peer,
+        // the server only needs to release the room
+        socket.on('p2p-game-over', ({ roomId }) => {
             const room = roomController.getRoomData(roomId);
             if (!room) return;
-            
-            // Mark P2P game as inactive
+
             room.p2pGameActive = false;
             room.p2pHostId = null;
-            
-            if (room.mode === 'practica') return;
-
-            // Reconstruct teams from room players
-            const teams = {
-                team1: room.players.filter(p => p.team === 'team1').map(p => p.id),
-                team2: room.players.filter(p => p.team === 'team2').map(p => p.id)
-            };
-
-            await saveMatchStats({
-                ...finalState,
-                teams
-            }, room);
         });
     });
 }

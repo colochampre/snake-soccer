@@ -3,7 +3,10 @@ extends layout
 block lobby-panel
     div.lobby-wrapper.panel#lobbyPanel
         h2.lobby-title.text-center.flicker1 Lobby
-        form.room-actions(method="POST" action="/room")
+        div.form-group.mb-3
+            input.form-control.w-100#nicknameInput(type="text" maxlength="16" autocomplete="off" placeholder="Tu apodo" aria-label="Apodo")
+            p.form-text.mb-0#nicknameError(role="alert" style="display:none")
+        form.room-actions#createRoomForm(method="POST" action="/room")
             input#hostCountry(type="hidden" name="hostCountry" value="")
             div.room-options
                 label.private-room
@@ -63,51 +66,14 @@ block main
 
 block user-panel
     div.user-wrapper.panel#userPanel
-        h2.user-title.flicker2 #{user.username}
-        div.experience-container
-            div.experience-bar-background
-                div#xpBarFill
-            div.experience-info
-                p.experience-text
-                    include partials/level-up.svg 
-                    span#statLevel Lvl 1
-                p.experience-text
-                    span#statXp 0/0 XP
+        h2.user-title.flicker2 Snake Soccer
         div.nav-list
             div.nav-item
                 button.btn.btn-primary.nav-link.w-100#themeToggle(type="button")
                     i.bi.bi-palette
                     span Temas
-            if user && user.role === 'admin'
-                div.nav-item
-                    a.btn.btn-primary.nav-link.w-100(href="/tasks")
-                        i.bi.bi-clipboard-check
-                        span Tareas
-        if user
-            div.nav-item
-                form(method="POST", action="/logout")
-                    button.btn.leave-btn.nav-link.w-100(type="submit")
-                        i.bi.bi-door-closed
-                        span Salir
-
-        if user
-            div.user-stats
-                p
-                    include partials/ball-icon.svg 
-                    span#statGoals Goles: 0 
-                p
-                    include partials/high-five.svg 
-                    span#statAssists Asistencias: 0
-                p
-                    i.bi.bi-joystick 
-                    span#statMatches Partidas: 0
-                p
-                    i.bi.bi-graph-up 
-                    span#statWinrate Winrate: 0%
-                a.btn.btn-primary.w-100.mt-2(href="/ranking")
-                    i.bi.bi-bar-chart 
-                    span Rankings
 
 block scripts
     script(src="/socket.io/socket.io.js")
+    script(src="/js/nickname.js")
     script(src="/js/lobbyUI.js")
