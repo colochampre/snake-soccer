@@ -56,8 +56,33 @@ function askNickname(message = '') {
     nicknameInput.focus();
 }
 
+// After a refresh the old socket may still be open when the new join arrives, so the
+// server answers room-full / nickname-taken for a moment. Retry shortly after the first join.
+const JOIN_RETRY_WINDOW_MS = 5000;
+const JOIN_RETRY_DELAY_MS = 1000;
+const MAX_JOIN_RETRIES = 3;
+let firstJoinAt = null;
+let joinRetries = 0;
+let joinRetryTimer = null;
+let hasJoined = false;
+
+// Pure: should this error trigger another join-room attempt?
+function shouldRetryJoin(code, retries, firstJoinAtMs, nowMs, joined) {
+    return (code === 'room-full' || code === 'nickname-taken')
+        && !joined
+        && firstJoinAtMs !== null
+        && retries < MAX_JOIN_RETRIES
+        && nowMs - firstJoinAtMs < JOIN_RETRY_WINDOW_MS;
+}
+
+function clearJoinRetry() {
+    clearTimeout(joinRetryTimer);
+    joinRetryTimer = null;
+}
+
 function joinRoom(username) {
     window.currentUser = { username };
+    firstJoinAt ??= Date.now();
     socket.emit('join-room', { roomId, username });
 }
 
@@ -90,6 +115,7 @@ socket.on('connect', () => {
         hasConnected = true;
         return;
     }
+    clearJoinRetry();
     if (window.currentUser?.username) joinRoom(window.currentUser.username);
 });
 
@@ -106,6 +132,9 @@ function showReconnecting() {
 }
 
 socket.on('room-joined', async (data) => {
+    hasJoined = true;
+    joinRetries = 0;
+    clearJoinRetry();
     myPlayer = data.player;
     // Use the name normalized by the server
     window.currentUser = { username: data.player.username };
@@ -253,6 +282,21 @@ if (gameOverLeaveBtn) {
 
 socket.on('error', (error) => {
     console.error('Socket error:', error);
+    if (shouldRetryJoin(error.code, joinRetries, firstJoinAt, Date.now(), hasJoined)) {
+        joinRetries++;
+        showReconnecting();
+        clearJoinRetry();
+        joinRetryTimer = setTimeout(() => {
+            joinRetryTimer = null;
+            if (!hasJoined) joinRoom(window.currentUser.username);
+        }, JOIN_RETRY_DELAY_MS);
+        return;
+    }
+    if (error.code === 'room-full') {
+        const params = new URLSearchParams({ title: 'Sala llena', reason: error.message });
+        window.location.href = `/404.html?${params}`;
+        return;
+    }
     if (error.code === 'invalid-nickname' || error.code === 'nickname-taken') {
         askNickname(error.message);
         return;

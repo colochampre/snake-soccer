@@ -16,7 +16,7 @@ import {
   type Result,
   type RoomState,
 } from '../worker/src/room/logic';
-import { MAX_PRACTICE_PLAYERS, normalizeNickname, truncateUtf8 } from '../worker/src/room/rules';
+import { MAX_PRACTICE_PLAYERS, ROOM_FULL_MESSAGE, normalizeNickname, truncateUtf8 } from '../worker/src/room/rules';
 
 const NOW = 1_000_000;
 
@@ -184,11 +184,16 @@ describe('ready and p2p start', () => {
   });
 
   it('sends p2p-join-active-game to a late joiner and to a ready click mid-match', () => {
-    const h = new Harness('1vs1');
+    // A free slot is needed: a full room now refuses the late joiner
+    const h = new Harness('2vs2');
     h.join('a', 'Colo');
     h.join('b', 'Pepe');
-    h.send('a', 'player-ready');
-    h.send('b', 'player-ready');
+    h.join('x', 'Third');
+    h.join('y', 'Fourth');
+    for (const id of ['a', 'b', 'x', 'y']) h.send(id, 'player-ready');
+    expect(h.state?.p2pGameActive).toBe(true);
+    h.drop('y', 'disconnect');
+    expect(h.state?.p2pGameActive).toBe(true);
 
     const late = h.join('c', 'Late');
     expect(find(late, 'p2p-join-active-game')?.to).toBe('self');
@@ -431,6 +436,137 @@ describe('practice cap', () => {
     h.connected.delete('p0'); // stale entry: its owner reconnects under a new id
     h.join('p0-new', 'Player 0');
     expect(h.state?.players).toHaveLength(MAX_PRACTICE_PLAYERS);
+  });
+});
+
+describe('room capacity', () => {
+  it('rejects a new nickname in a full 1vs1 room and changes no state', () => {
+    const h = new Harness('1vs1');
+    h.join('a', 'Colo');
+    h.join('b', 'Other');
+    const before = h.state;
+    const r = h.join('c', 'Third');
+    expect(find(r, 'error')?.data).toMatchObject({ code: 'room-full', message: ROOM_FULL_MESSAGE });
+    expect(r.state).toBe(before);
+    expect(h.state?.players).toHaveLength(2);
+  });
+
+  it('replaces a stale same-nickname entry even when the room is full', () => {
+    const h = new Harness('1vs1');
+    h.join('a', 'Colo');
+    h.join('b', 'Other');
+    h.connected.delete('b'); // refresh before the close event
+    const r = h.join('b2', 'Other');
+    expect(find(r, 'room-joined')).toBeDefined();
+    expect(h.state?.players.map((p) => p.id)).toEqual(['a', 'b2']);
+  });
+
+  it('still answers nickname-taken for a connected same-nickname entry in a full room', () => {
+    const h = new Harness('1vs1');
+    h.join('a', 'Colo');
+    h.join('b', 'Other');
+    const r = h.join('c', 'other');
+    expect(find(r, 'error')?.data).toMatchObject({ code: 'nickname-taken' });
+    expect(h.state?.players).toHaveLength(2);
+  });
+
+  it.each([
+    ['2vs2', 4],
+    ['3vs3', 6],
+  ] as const)('applies to %s rooms (max %i)', (mode, max) => {
+    const h = new Harness(mode);
+    for (let i = 0; i < max; i++) h.join(`p${i}`, `Player ${i}`);
+    expect(h.state?.players).toHaveLength(max);
+    const r = h.join('late', 'Late one');
+    expect(find(r, 'error')?.data).toMatchObject({ code: 'room-full' });
+    expect(h.state?.players).toHaveLength(max);
+  });
+
+  it('lets the same socket re-join a full room with the same name', () => {
+    const h = new Harness('1vs1');
+    h.join('a', 'Colo');
+    h.join('b', 'Other');
+    const r = h.join('a', 'Colo');
+    expect(find(r, 'room-joined')).toBeDefined();
+    expect(h.state?.players.map((p) => p.id)).toEqual(['a', 'b']);
+  });
+
+  it('lets the same socket rename in a full room and leaves a single entry', () => {
+    const h = new Harness('1vs1');
+    h.join('a', 'Colo');
+    h.join('b', 'Other');
+    const r = h.join('a', 'Renamed');
+    expect(find(r, 'room-joined')).toBeDefined();
+    expect(h.state?.players.map((p) => [p.id, p.username])).toEqual([
+      ['a', 'Renamed'],
+      ['b', 'Other'],
+    ]);
+  });
+
+  it('keeps the old entry when a rename is rejected', () => {
+    const h = new Harness('1vs1');
+    h.join('a', 'Colo');
+    h.join('b', 'Other');
+    const before = h.state;
+    const r = h.join('a', 'other');
+    expect(find(r, 'error')?.data).toMatchObject({ code: 'nickname-taken' });
+    expect(h.state).toBe(before);
+    expect(h.state?.players.map((p) => p.username)).toEqual(['Colo', 'Other']);
+  });
+
+  it('retakes a slot freed mid-match as a late joiner', () => {
+    const h = new Harness('2vs2');
+    for (const [id, name] of [['a', 'One'], ['b', 'Two'], ['c', 'Three'], ['d', 'Four']]) h.join(id, name);
+    for (const id of ['a', 'b', 'c', 'd']) h.send(id, 'player-ready');
+    h.drop('d', 'disconnect');
+    expect(h.state?.p2pGameActive).toBe(true);
+    const r = h.join('e', 'Fifth');
+    expect(find(r, 'p2p-join-active-game')?.to).toBe('self');
+    expect(h.state?.players).toHaveLength(4);
+  });
+
+  it('refuses practica at exactly MAX_PRACTICE_PLAYERS and accepts one below', () => {
+    const h = new Harness('practica');
+    for (let i = 0; i < MAX_PRACTICE_PLAYERS - 1; i++) h.join(`p${i}`, `Player ${i}`);
+    expect(find(h.join('last', 'Last one'), 'room-joined')).toBeDefined();
+    expect(find(h.join('over', 'Over'), 'error')?.data).toMatchObject({ code: 'room-full' });
+  });
+});
+
+describe('refresh keeps the roster order', () => {
+  it('a lobby host refresh keeps players[0] and maps the host id to the new socket', () => {
+    const h = new Harness('2vs2');
+    h.join('a', 'Host');
+    h.join('b', 'Two');
+    h.connected.delete('a');
+    const r = h.join('a2', 'Host');
+    expect(h.state?.players.map((p) => p.id)).toEqual(['a2', 'b']);
+    expect((find(r, 'room-joined')?.data as { hostId: string }).hostId).toBe('a2');
+  });
+
+  it('a non-host refresh mid-match keeps its index and the match stays active', () => {
+    const h = new Harness('2vs2');
+    for (const [id, name] of [['a', 'One'], ['b', 'Two'], ['c', 'Three'], ['d', 'Four']]) h.join(id, name);
+    for (const id of ['a', 'b', 'c', 'd']) h.send(id, 'player-ready');
+    expect(h.state?.p2pGameActive).toBe(true);
+    h.connected.delete('b');
+    h.join('b2', 'Two');
+    expect(h.state?.players.map((p) => p.id)).toEqual(['a', 'b2', 'c', 'd']);
+    expect(h.state?.p2pGameActive).toBe(true);
+  });
+
+  it('a stale match host replaced mid-match closes the room for everyone, sender included', () => {
+    const h = new Harness('2vs2');
+    for (const [id, name] of [['a', 'One'], ['b', 'Two'], ['c', 'Three'], ['d', 'Four']]) h.join(id, name);
+    for (const id of ['a', 'b', 'c', 'd']) h.send(id, 'player-ready');
+    const host = h.state?.p2pHostId as string;
+    h.connected.delete(host);
+    const name = h.state?.players.find((p) => p.id === host)?.username as string;
+    const r = h.join('new', name);
+    expect(r.state).toBeNull();
+    expect(find(r, 'p2p-room-closed')?.to).toBe('all');
+    expect(r.audience).toContain('new');
+    expect(r.audience).not.toContain(host);
   });
 });
 

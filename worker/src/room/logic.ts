@@ -223,6 +223,7 @@ function join(prev: RoomState, sender: string, data: unknown, deps: Deps): Resul
   );
   if (sameSocketIndex !== -1) s.players.splice(sameSocketIndex, 1);
 
+  // A replaced entry keeps its position so players[0] (the host) survives a refresh.
   const existingIndex = s.players.findIndex((p) => p.username.toLowerCase() === takenKey);
   const existing = existingIndex === -1 ? undefined : s.players[existingIndex];
   // A name is only reusable by the same socket or by a stale entry whose socket is
@@ -232,8 +233,16 @@ function join(prev: RoomState, sender: string, data: unknown, deps: Deps): Resul
       { to: 'self', event: 'error', data: { code: 'nickname-taken', message: NICKNAME_TAKEN_MESSAGE } },
     ]);
   }
+  if (existing && existing.id !== sender && prev.p2pGameActive && existing.id === prev.p2pHostId) {
+    // The WebRTC host died with its old page: same outcome as the host leaving mid-match.
+    // The joining socket is not a member yet, so it is added to the audience explicitly.
+    return closeRoomHostLeft([...ids(s.players.filter((p) => p !== existing)), sender]);
+  }
   if (existing) s.players.splice(existingIndex, 1);
-  if (s.mode === 'practica' && s.players.length >= MAX_PRACTICE_PLAYERS) {
+  const insertAt = existing ? existingIndex : sameSocketIndex !== -1 ? sameSocketIndex : s.players.length;
+  // Capacity is checked after the same-socket and stale same-nickname entries are gone,
+  // so a returning player reclaims their own slot instead of counting as new.
+  if (s.players.length >= (getMaxPlayers(s.mode) ?? MAX_PRACTICE_PLAYERS)) {
     return unchanged(prev, [
       { to: 'self', event: 'error', data: { code: 'room-full', message: ROOM_FULL_MESSAGE } },
     ]);
@@ -248,7 +257,7 @@ function join(prev: RoomState, sender: string, data: unknown, deps: Deps): Resul
     isReady: s.mode === 'practica',
     role: existing ? existing.role : 'player',
   };
-  s.players.push(player);
+  s.players.splice(insertAt, 0, player);
   s.everJoined = true;
   s.emptySince = null;
 
@@ -327,6 +336,18 @@ function playerReady(prev: RoomState, sender: string): Result {
 }
 
 /**
+ * Host gone mid-match: close the room and kick everybody. The members still need to be
+ * told, so the audience is captured before the room is dropped.
+ */
+function closeRoomHostLeft(audience: string[]): Result {
+  return {
+    state: null,
+    effects: [{ to: 'all', event: 'p2p-room-closed', data: { reason: HOST_LEFT_MESSAGE } }],
+    audience,
+  };
+}
+
+/**
  * The single cleanup path. `leave-room` (explicit) and a socket close (disconnect) differ
  * only in who gets told: a disconnect also warns peers so they tear down WebRTC.
  */
@@ -346,10 +367,7 @@ export function removeMember(
 
   if (s.p2pGameActive) {
     if (sender === s.p2pHostId) {
-      // Host left mid-match: close the room and kick everybody. The remaining members
-      // still need to be told, so the audience is captured before the room is dropped.
-      effects.push({ to: 'all', event: 'p2p-room-closed', data: { reason: HOST_LEFT_MESSAGE } });
-      return { state: null, effects, audience: ids(s.players) };
+      return closeRoomHostLeft(ids(s.players));
     }
     // A client left: the host removes their snake
     effects.push({ to: 'all', event: 'p2p-player-left', data: { playerId: sender } });

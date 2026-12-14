@@ -88,14 +88,8 @@ async function roomPage(request: Request, env: Env, id: string): Promise<Respons
 
   const info = (await (await roomStub(env, id).fetch('https://room/info')).json()) as RoomInfo;
   if (!info.exists) return notFound();
-
-  if (typeof info.maxPlayers === 'number' && (info.playerCount ?? 0) >= info.maxPlayers) {
-    const params = new URLSearchParams({
-      title: 'Sala llena',
-      reason: 'Esta sala ya alcanzó su capacidad máxima de jugadores.',
-    });
-    return Response.redirect(new URL(`/404.html?${params}`, request.url).toString(), 302);
-  }
+  // Capacity is enforced when joining over the WebSocket, not here: a refreshing
+  // player's old entry still counts until its close event is processed.
   return servePage(env, request, '/room');
 }
 
