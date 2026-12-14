@@ -1,5 +1,5 @@
 /**
- * Wire protocol between the browser and the Room Durable Object.
+ * Wire protocol between the browser and the Room and Lobby Durable Objects.
  *
  * Every frame is a JSON text message shaped as `{ event, data? }`. The event names and
  * payloads are the ones the old socket.io server used, so the game client keeps working.
@@ -18,6 +18,9 @@ export const MAX_MESSAGE_BYTES = 16384;
 /** Open WebSockets one room accepts. */
 export const MAX_SOCKETS_PER_ROOM = 32;
 
+/** Open WebSockets the lobby accepts. */
+export const MAX_SOCKETS_PER_LOBBY = 500;
+
 export const RATE_LIMIT = { messages: 300, windowMs: 10_000 } as const;
 
 /** WebSocket close codes. 4xxx are application codes; the client never retries them. */
@@ -32,7 +35,7 @@ export const CLOSE_CODE = {
   PROTOCOL_MISMATCH: 4002,
   /** The room does not exist (or was closed). */
   ROOM_GONE: 4004,
-  /** The room already has MAX_SOCKETS_PER_ROOM connections. */
+  /** The room (or the lobby) already has its maximum number of connections. */
   ROOM_BUSY: 4005,
 } as const;
 
@@ -78,6 +81,18 @@ export interface P2PRoomConfig {
   teamNames: TeamNames;
 }
 
+/** A public room as the lobby lists it (rooms-updated). */
+export interface LobbySummary {
+  id: string;
+  mode: RoomMode;
+  duration: number;
+  ball: string;
+  hostCountry: string | null;
+  playerCount: number;
+  maxPlayers: number | null;
+  createdAt: number;
+}
+
 // --- Client -> server -------------------------------------------------------
 
 /** `roomId` is still sent by the client but ignored: a socket belongs to one room. */
@@ -119,6 +134,7 @@ export interface ErrorPayload {
 export type ServerMessage =
   | { event: 'welcome'; data: { playerId: string } }
   | { event: 'error'; data: ErrorPayload }
+  | { event: 'rooms-updated'; data: LobbySummary[] }
   | {
       event: 'room-joined';
       data: {

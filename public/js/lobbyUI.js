@@ -1,6 +1,22 @@
-// TODO(stage 3): subscribe to the public room list (`rooms-updated`) through the Lobby
-// Durable Object. Until then there is no lobby socket and the list stays empty.
-updateRoomList([]);
+// The Lobby Durable Object sends the public room list on connect and on every change.
+// SocketClient reconnects by itself and the list is sent again each time.
+const socket = new SocketClient('/ws/lobby');
+
+socket.on('rooms-updated', (rooms) => {
+    updateRoomList(rooms);
+});
+
+// A close the client will not retry (lobby full, protocol mismatch, ...) must not look like an empty lobby.
+// Classic scripts share one global scope: reuse SocketClient's codes, never redeclare them here.
+socket.on('disconnect', (code) => {
+    if (!SocketClient.NO_RETRY_CODES.has(code)) return;
+    const roomsContainer = document.getElementById('rooms');
+    if (!roomsContainer) return;
+    const message = document.createElement('p');
+    message.className = 'text-center';
+    message.textContent = 'No se pudo cargar la lista de salas. Recargá la página.';
+    roomsContainer.replaceChildren(message);
+});
 
 // Detect host country for P2P room creation
 async function detectHostCountry() {

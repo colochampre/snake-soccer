@@ -4,8 +4,10 @@
  */
 import type { RoomMode } from '../../../shared/protocol';
 
-const ALLOWED_MODES: readonly RoomMode[] = ['1vs1', '2vs2', '3vs3', 'practica'];
-const ALLOWED_DURATIONS = [120, 300, 600];
+export const ALLOWED_MODES: readonly RoomMode[] = ['1vs1', '2vs2', '3vs3', 'practica'];
+export const ALLOWED_DURATIONS = [120, 300, 600];
+export const BALL_PATTERN = /^texture-\d{1,2}$/;
+export const COUNTRY_PATTERN = /^[a-z]{2}$/;
 
 export interface RoomConfig {
   private: boolean;
@@ -37,7 +39,7 @@ export function parseRoomConfig(form: FormData): RoomConfig {
     private: field(form, 'private') === 'on',
     duration: ALLOWED_DURATIONS.includes(duration) ? duration : 120,
     mode: (ALLOWED_MODES as readonly string[]).includes(mode) ? (mode as RoomMode) : '1vs1',
-    ball: /^texture-\d{1,2}$/.test(ball) ? ball : 'texture-1',
+    ball: BALL_PATTERN.test(ball) ? ball : 'texture-1',
     hostCountry: /^[a-z]{2}$/i.test(hostCountry) ? hostCountry.toLowerCase() : null,
   };
 }

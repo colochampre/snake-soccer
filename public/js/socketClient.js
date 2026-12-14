@@ -15,6 +15,9 @@ const RECONNECT_MAX_MS = 10000;
 const STABLE_AFTER_MS = 5000;
 
 class SocketClient {
+    /** Close codes after which the client gives up instead of reconnecting. */
+    static NO_RETRY_CODES = NO_RETRY_CODES;
+
     /**
      * @param {string} path WebSocket path on this origin, e.g. /ws/room/abc123
      */

@@ -1,13 +1,16 @@
 import type { Env } from './env';
 import { withoutConditionalHeaders } from './headers';
 import { isOriginAllowed } from './origin';
+import { lobbyStub } from './lobby/stub';
 import { ROOM_ID_PATTERN, generateRoomCode, parseRoomConfig } from './room/config';
 
+export { LobbyDO } from './lobby/LobbyDO';
 export { RoomDO } from './room/RoomDO';
 export type { Env };
 
 const ROOM_PAGE_PATH = /^\/room\/([^/]+)\/?$/;
-const WS_ROOM_PATH = /^\/ws\/room\/([^/]+)\/?$/;
+const WS_LOBBY_PATH = /^\/ws\/lobby$/;
+const WS_ROOM_PATH = /^\/ws\/room\/([^/]+)$/;
 const MAX_CODE_ATTEMPTS = 5;
 
 // TODO(stage 4): security headers (CSP, HSTS, X-Content-Type-Options, ...) used to come from
@@ -81,8 +84,8 @@ async function roomPage(request: Request, env: Env, id: string): Promise<Respons
   return servePage(env, request, '/room');
 }
 
-/** GET /ws/room/:id: validate, then hand the upgrade to the room. */
-function roomSocket(request: Request, env: Env, id: string): Response | Promise<Response> {
+/** The checks every WebSocket route shares: an upgrade request from an allowed origin. */
+function upgradeError(request: Request, env: Env): Response | null {
   if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
     return new Response('Expected a WebSocket upgrade', { status: 426 });
   }
@@ -90,6 +93,18 @@ function roomSocket(request: Request, env: Env, id: string): Response | Promise<
   if (!isOriginAllowed(request.headers.get('Origin'), url.host, env.ALLOWED_ORIGINS)) {
     return new Response('Origin not allowed', { status: 403 });
   }
+  return null;
+}
+
+/** GET /ws/lobby: validate, then hand the upgrade to the Lobby singleton. */
+function lobbySocket(request: Request, env: Env): Response | Promise<Response> {
+  return upgradeError(request, env) ?? lobbyStub(env).fetch(request);
+}
+
+/** GET /ws/room/:id: validate, then hand the upgrade to the room. */
+function roomSocket(request: Request, env: Env, id: string): Response | Promise<Response> {
+  const error = upgradeError(request, env);
+  if (error) return error;
   if (!ROOM_ID_PATTERN.test(id)) return new Response('Invalid room id', { status: 400 });
   return roomStub(env, id).fetch(request);
 }
@@ -112,6 +127,8 @@ export default {
     if (pathname === '/room' && request.method === 'POST') {
       return createRoom(request, env);
     }
+
+    if (WS_LOBBY_PATH.test(pathname)) return lobbySocket(request, env);
 
     const wsMatch = WS_ROOM_PATH.exec(pathname);
     if (wsMatch) return roomSocket(request, env, wsMatch[1] as string);

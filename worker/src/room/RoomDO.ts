@@ -16,6 +16,8 @@ import {
   type ServerMessage,
 } from '../../../shared/protocol';
 import type { Env } from '../env';
+import { lobbyStub } from '../lobby/stub';
+import { encode, refuseProtocolMismatch, refuseSocket, utf8Bytes } from '../ws';
 import type { RoomConfig } from './config';
 import {
   createRoomState,
@@ -24,41 +26,35 @@ import {
   ghostIds,
   nextWakeAt,
   removeMember,
+  SAFETY_ALARM_MS,
   startPracticeMatch,
+  toLobbySummary,
   type Deps,
   type Effect,
   type Result,
   type RoomState,
 } from './logic';
-import { ROOM_NOT_FOUND_MESSAGE, getMaxPlayers, truncateUtf8 } from './rules';
-
+import { ROOM_NOT_FOUND_MESSAGE, getMaxPlayers } from './rules';
 interface Attachment {
   playerId: string;
 }
 
 const STORAGE_KEY = 'room';
-
-const encode = (message: ServerMessage): string => JSON.stringify(message);
-const utf8Bytes = (text: string): number => new TextEncoder().encode(text).byteLength;
-
-/** Accepts the socket only to explain the refusal (the browser cannot read a failed upgrade). */
-function refuseSocket(message: ServerMessage, code: number): Response {
-  const pair = new WebSocketPair();
-  const [client, server] = Object.values(pair);
-  server.accept();
-  server.send(encode(message));
-  server.close(code, message.event === 'error' ? truncateUtf8(message.data.message, 123) : 'refused');
-  return new Response(null, { status: 101, webSocket: client });
-}
+/** Waits before the 2nd and 3rd attempt of a failed lobby call. */
+const LOBBY_RETRY_DELAYS_MS = [250, 1000];
 
 export class RoomDO implements DurableObject {
   private room: RoomState | null = null;
   /** Message timestamps per player. In memory only: a reset after hibernation is harmless. */
   private recent = new Map<string, number[]>();
+  /** Player count last sent to the lobby (null: nothing sent yet, or the last send failed). */
+  private reportedCount: number | null = null;
+  /** Lobby calls run one after another, so a late upsert can never undo a remove. */
+  private lobbyQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly ctx: DurableObjectState,
-    _env: Env,
+    private readonly env: Env,
   ) {
     // Memory is lost on hibernation: reload the room before serving anything.
     void this.ctx.blockConcurrencyWhile(async () => {
@@ -102,13 +98,7 @@ export class RoomDO implements DurableObject {
       return new Response('Expected a WebSocket upgrade', { status: 426 });
     }
     if (params.get('v') !== String(PROTOCOL_VERSION)) {
-      return refuseSocket(
-        {
-          event: 'error',
-          data: { code: 'protocol-mismatch', message: 'Versión desactualizada. Recarga la página.' },
-        },
-        CLOSE_CODE.PROTOCOL_MISMATCH,
-      );
+      return refuseProtocolMismatch();
     }
     if (this.room === null) {
       return refuseSocket(
@@ -191,9 +181,12 @@ export class RoomDO implements DurableObject {
     if (this.room === null) return;
     const at = expiresAt(this.room);
     if (at !== null && at <= Date.now()) {
-      await this.destroyRoom();
+      await this.destroyRoom(this.room);
       return;
     }
+    // Heartbeat: keeps the lobby entry from being pruned while the room is alive. Also
+    // recovers a lost first report, even for a room nobody has joined (see scheduleAlarm).
+    this.reportToLobby(this.room, true);
     await this.scheduleAlarm();
   }
 
@@ -250,7 +243,7 @@ export class RoomDO implements DurableObject {
     this.room = result.state;
 
     if (result.state === null) {
-      if (previous !== null) await this.destroyRoom();
+      if (previous !== null) await this.destroyRoom(previous);
       return;
     }
     if (result.state !== previous) await this.persist();
@@ -285,12 +278,18 @@ export class RoomDO implements DurableObject {
 
   private async scheduleAlarm(): Promise<void> {
     if (this.room === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(nextWakeAt(this.room, Date.now()));
+    else {
+      const now = Date.now();
+      const wake = nextWakeAt(this.room, now);
+      // A public room also wakes for the lobby heartbeat, even while empty
+      await this.ctx.storage.setAlarm(this.room.private ? wake : Math.min(wake, now + SAFETY_ALARM_MS));
+    }
   }
 
   /** Drops the room: remaining sockets are told to go away, storage and alarm are wiped. */
-  private async destroyRoom(): Promise<void> {
+  private async destroyRoom(gone: RoomState): Promise<void> {
     this.room = null;
+    if (!gone.private) this.callLobby('/remove', { id: gone.id });
     for (const [ws] of this.sockets()) {
       try {
         ws.close(CLOSE_CODE.ROOM_GONE, 'Room closed');
@@ -303,9 +302,38 @@ export class RoomDO implements DurableObject {
   }
 
   /**
-   * TODO(stage 3): report this room's public state (id, mode, duration, ball, hostCountry,
-   * playerCount, maxPlayers, createdAt; skip private rooms) to the singleton Lobby Durable
-   * Object, and tell it when the room is destroyed. No-op until the Lobby exists.
+   * Tells the lobby about this public room. Skipped when the player count is unchanged,
+   * unless forced (the heartbeat). Never blocks or breaks the room: failures are logged.
    */
-  private reportToLobby(_room: RoomState): void {}
+  private reportToLobby(room: RoomState, force = false): void {
+    const summary = toLobbySummary(room);
+    if (summary === null) return;
+    if (!force && this.reportedCount === summary.playerCount) return;
+    this.reportedCount = summary.playerCount;
+    this.callLobby('/upsert', summary);
+  }
+
+  private callLobby(path: '/upsert' | '/remove', body: unknown): void {
+    const task = this.lobbyQueue.then(async () => {
+      // Retries stay inside the queued task, so the order of calls is preserved
+      for (let attempt = 0; attempt < LOBBY_RETRY_DELAYS_MS.length + 1; attempt++) {
+        try {
+          const response = await lobbyStub(this.env).fetch(`https://lobby${path}`, {
+            method: 'POST',
+            body: JSON.stringify(body),
+          });
+          if (!response.ok) throw new Error(`lobby answered ${response.status}`);
+          return;
+        } catch (error) {
+          console.error(`lobby ${path} failed (attempt ${attempt + 1}):`, error);
+          const delay = LOBBY_RETRY_DELAYS_MS[attempt];
+          if (delay === undefined) break;
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+      }
+      this.reportedCount = null; // gave up: retry on the next change or heartbeat
+    });
+    this.lobbyQueue = task;
+    this.ctx.waitUntil(task);
+  }
 }

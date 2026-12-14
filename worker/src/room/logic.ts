@@ -7,6 +7,7 @@
  */
 import type {
   ClientEvent,
+  LobbySummary,
   P2PRoomConfig,
   Player,
   RoomView,
@@ -25,6 +26,7 @@ import {
   assignTeam,
   canStartGame,
   generateVibrantColor,
+  getMaxPlayers,
   getPlayersPerTeam,
   getTeamColor,
   normalizeNickname,
@@ -99,6 +101,21 @@ export function roomView(s: RoomState): RoomView {
     teamNames: s.teamNames,
     p2pGameActive: s.p2pGameActive,
     p2pHostId: s.p2pHostId,
+  };
+}
+
+/** What the public lobby shows. Null for private rooms: they are never listed. */
+export function toLobbySummary(s: RoomState): LobbySummary | null {
+  if (s.private) return null;
+  return {
+    id: s.id,
+    mode: s.mode,
+    duration: s.duration,
+    ball: s.ball,
+    hostCountry: s.hostCountry,
+    playerCount: s.players.length,
+    maxPlayers: getMaxPlayers(s.mode),
+    createdAt: s.createdAt,
   };
 }
 
