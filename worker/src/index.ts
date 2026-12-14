@@ -1,6 +1,8 @@
 import type { Env } from './env';
 import { withoutConditionalHeaders } from './headers';
 import { isOriginAllowed } from './origin';
+import { isRateLimited } from './ratelimit';
+import { withSecurityHeaders } from './security';
 import { lobbyStub } from './lobby/stub';
 import { ROOM_ID_PATTERN, generateRoomCode, parseRoomConfig } from './room/config';
 
@@ -12,9 +14,6 @@ const ROOM_PAGE_PATH = /^\/room\/([^/]+)\/?$/;
 const WS_LOBBY_PATH = /^\/ws\/lobby$/;
 const WS_ROOM_PATH = /^\/ws\/room\/([^/]+)$/;
 const MAX_CODE_ATTEMPTS = 5;
-
-// TODO(stage 4): security headers (CSP, HSTS, X-Content-Type-Options, ...) used to come from
-// helmet in the Express server. Add them here (or in public/_headers) for HTML responses.
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status });
@@ -34,8 +33,24 @@ async function servePage(env: Env, request: Request, path: string, status?: numb
   return new Response(asset.body, { status, headers: asset.headers });
 }
 
+const RETRY_AFTER_SECONDS = '60';
+
+/** 429 for a form POST: a small Spanish page, since the browser navigates to the response. */
+function tooManyRooms(): Response {
+  const page = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Demasiadas solicitudes</title></head>
+<body style="font-family:sans-serif;text-align:center;margin-top:20vh"><h1>Demasiadas solicitudes</h1>
+<p>Creaste muchas salas en poco tiempo. Esperá un minuto e intentá de nuevo.</p><a href="/">Volver</a></body></html>`;
+  return new Response(page, {
+    status: 429,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': RETRY_AFTER_SECONDS },
+  });
+}
+
 /** POST /room: validate the form, create the Room Durable Object, redirect to it. */
 async function createRoom(request: Request, env: Env): Promise<Response> {
+  if (await isRateLimited(env.RATE_LIMIT_CREATE, request.headers.get('CF-Connecting-IP'))) {
+    return tooManyRooms();
+  }
   let form: FormData;
   try {
     form = await request.formData();
@@ -96,48 +111,62 @@ function upgradeError(request: Request, env: Env): Response | null {
   return null;
 }
 
+/** Origin/upgrade checks plus the per-IP limit, shared by both WebSocket routes. */
+async function socketError(request: Request, env: Env): Promise<Response | null> {
+  const error = upgradeError(request, env);
+  if (error) return error;
+  if (await isRateLimited(env.RATE_LIMIT_WS, request.headers.get('CF-Connecting-IP'))) {
+    return new Response('Too many requests', { status: 429, headers: { 'Retry-After': RETRY_AFTER_SECONDS } });
+  }
+  return null;
+}
+
 /** GET /ws/lobby: validate, then hand the upgrade to the Lobby singleton. */
-function lobbySocket(request: Request, env: Env): Response | Promise<Response> {
-  return upgradeError(request, env) ?? lobbyStub(env).fetch(request);
+async function lobbySocket(request: Request, env: Env): Promise<Response> {
+  return (await socketError(request, env)) ?? lobbyStub(env).fetch(request);
 }
 
 /** GET /ws/room/:id: validate, then hand the upgrade to the room. */
-function roomSocket(request: Request, env: Env, id: string): Response | Promise<Response> {
-  const error = upgradeError(request, env);
+async function roomSocket(request: Request, env: Env, id: string): Promise<Response> {
+  const error = await socketError(request, env);
   if (error) return error;
   if (!ROOM_ID_PATTERN.test(id)) return new Response('Invalid room id', { status: 400 });
   return roomStub(env, id).fetch(request);
 }
 
+async function route(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+
+  if (pathname === '/api/geo' && request.method === 'GET') {
+    // Cloudflare resolves the country at the edge; lobbyUI.js expects a lowercase code.
+    const country = request.cf?.country;
+    return json({ country_code: typeof country === 'string' ? country.toLowerCase() : null });
+  }
+
+  if (pathname.startsWith('/api/')) {
+    return json({ error: 'Not found' }, 404);
+  }
+
+  if (pathname === '/room' && request.method === 'POST') {
+    return createRoom(request, env);
+  }
+
+  if (WS_LOBBY_PATH.test(pathname)) return lobbySocket(request, env);
+
+  const wsMatch = WS_ROOM_PATH.exec(pathname);
+  if (wsMatch) return roomSocket(request, env, wsMatch[1] as string);
+
+  const pageMatch = ROOM_PAGE_PATH.exec(pathname);
+  if (request.method === 'GET' && pageMatch) {
+    return roomPage(request, env, pageMatch[1] as string);
+  }
+
+  return env.ASSETS.fetch(request);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const { pathname } = url;
-
-    if (pathname === '/api/geo' && request.method === 'GET') {
-      // Cloudflare resolves the country at the edge; lobbyUI.js expects a lowercase code.
-      const country = request.cf?.country;
-      return json({ country_code: typeof country === 'string' ? country.toLowerCase() : null });
-    }
-
-    if (pathname.startsWith('/api/')) {
-      return json({ error: 'Not found' }, 404);
-    }
-
-    if (pathname === '/room' && request.method === 'POST') {
-      return createRoom(request, env);
-    }
-
-    if (WS_LOBBY_PATH.test(pathname)) return lobbySocket(request, env);
-
-    const wsMatch = WS_ROOM_PATH.exec(pathname);
-    if (wsMatch) return roomSocket(request, env, wsMatch[1] as string);
-
-    const pageMatch = ROOM_PAGE_PATH.exec(pathname);
-    if (request.method === 'GET' && pageMatch) {
-      return roomPage(request, env, pageMatch[1] as string);
-    }
-
-    return env.ASSETS.fetch(request);
+    return withSecurityHeaders(await route(request, env));
   },
 } satisfies ExportedHandler<Env>;

@@ -56,6 +56,14 @@ npx wrangler login
 npm run deploy
 ```
 
+Notas del plan gratuito de Cloudflare:
+- Los Durable Objects con SQLite entran en el plan gratuito (las migraciones ya los declaran así).
+- Si se superan los límites gratuitos, las peticiones fallan: no se cobra nada.
+- Se limita por IP la creación de salas (10 por minuto) y las conexiones WebSocket (300 por minuto); al pasarse, responde 429.
+
 ### Configuración
 
-No hace falta ninguna variable para correr el juego. Opcionalmente, `ALLOWED_ORIGINS` (orígenes permitidos para el WebSocket, separados por comas) se define como variable del Worker en Cloudflare o en un archivo `.dev.vars` local. Sin definir, solo se acepta el propio host.
+No hace falta ninguna variable para correr el juego. Opcionalmente, `ALLOWED_ORIGINS` (orígenes permitidos para el WebSocket, separados por comas) se define como variable del Worker en Cloudflare o en un archivo `.dev.vars` local. Sin definir, solo se acepta el propio host, así que un dominio propio apuntado al Worker funciona sin tocar nada. Solo hace falta si otro sitio (por ejemplo un front separado) se conecta a tus salas: `ALLOWED_ORIGINS=https://snake.ejemplo.com,https://www.ejemplo.com`.
+
+Todas las respuestas llevan cabeceras de seguridad (CSP, HSTS, etc.) desde `worker/src/security.ts`. Si agregás un script o una fuente externa, sumá su dominio a la CSP ahí y en `public/_headers` (un test verifica que coincidan).
+Los archivos estáticos no pasan por el Worker (para no gastar la cuota gratuita de peticiones), por eso sus cabeceras salen de `public/_headers` y no de `security.ts`.
