@@ -57,7 +57,8 @@ function askNickname(message = '') {
 }
 
 // After a refresh the old socket may still be open when the new join arrives, so the
-// server answers room-full / nickname-taken for a moment. Retry shortly after the first join.
+// server answers nickname-taken for a moment (the name check runs before the capacity
+// check, so a refresh never sees room-full). Retry shortly after the first join.
 const JOIN_RETRY_WINDOW_MS = 5000;
 const JOIN_RETRY_DELAY_MS = 1000;
 const MAX_JOIN_RETRIES = 3;
@@ -68,7 +69,7 @@ let hasJoined = false;
 
 // Pure: should this error trigger another join-room attempt?
 function shouldRetryJoin(code, retries, firstJoinAtMs, nowMs, joined) {
-    return (code === 'room-full' || code === 'nickname-taken')
+    return code === 'nickname-taken'
         && !joined
         && firstJoinAtMs !== null
         && retries < MAX_JOIN_RETRIES
